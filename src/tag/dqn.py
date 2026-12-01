@@ -8,7 +8,7 @@ from torch import nn
 from tag.arena import EVADER, MOVES, PURSUER, Arena
 from tag.strategies import EVADER_STRATEGIES, legal_actions
 
-REWARD_WEIGHTS = {"capture": 10.0, "step": -1.0}
+REWARD_WEIGHTS = {"capture": 10.0, "step": -1.0, "novelty": 0.0}
 DQN_PATH = "dqn_pursuer.pt"
 
 
@@ -103,9 +103,9 @@ class DQNPursuer:
         return int(q.argmax())
 
 
-def reward(captured: bool) -> float:
-    components = {"capture": float(captured), "step": 1.0}
-    return sum(REWARD_WEIGHTS[name] * value for name, value in components.items())
+def reward(captured: bool, novelty: float, weights: dict[str, float]) -> float:
+    components = {"capture": float(captured), "step": 1.0, "novelty": novelty}
+    return sum(weights[name] * value for name, value in components.items())
 
 
 def update(net: QNetwork, target: QNetwork, optimizer: torch.optim.Optimizer, batch: tuple[torch.Tensor, ...], gamma: float) -> float:
@@ -128,6 +128,7 @@ def train(
     n_pursuers: int = 3,
     max_steps: int = 200,
     radius: int | None = None,
+    novelty: float = 0.0,
     lr: float = 1e-3,
     gamma: float = 0.95,
     batch_size: int = 64,
@@ -146,6 +147,7 @@ def train(
     target.load_state_dict(net.state_dict())
     optimizer = torch.optim.Adam(net.parameters(), lr=lr)
     buffer = ReplayBuffer(buffer_size, obs_shape)
+    weights = {**REWARD_WEIGHTS, "novelty": novelty}
     captures, losses, updates, total_steps = [], [], 0, 0
 
     for episode in range(episodes):
@@ -170,12 +172,15 @@ def train(
                 else:
                     actions.append(best[i])
 
+            before = arena.positions.copy()
             arena.step(actions)
             steps += 1
             total_steps += 1
             captured = arena.caught()
-            r = reward(captured)
             for i in pursuers:
+                cell = tuple(arena.positions[i])
+                moved = cell != tuple(before[i])
+                r = reward(captured, 1 / np.sqrt(arena.visits[PURSUER][cell]) if moved else 0.0, weights)
                 next_obs = arena.observe(i, radius)
                 buffer.add(observations[i], actions[i], r, next_obs, captured, legal_mask(next_obs))
 
@@ -202,8 +207,9 @@ def main() -> None:
     parser.add_argument("-m", "--max-steps", type=int, default=200)
     parser.add_argument("-r", "--radius", type=int)
     parser.add_argument("-o", "--out", default=DQN_PATH)
+    parser.add_argument("-b", "--novelty", type=float, default=0.0)
     args = parser.parse_args()
 
-    net = train(args.episodes, EVADER_STRATEGIES[args.evader], args.pursuers, args.max_steps, args.radius)
-    torch.save({"state_dict": net.state_dict(), "radius": args.radius, "channels": net.channels}, args.out)
+    net = train(args.episodes, EVADER_STRATEGIES[args.evader], args.pursuers, args.max_steps, args.radius, args.novelty)
+    torch.save({"state_dict": net.state_dict(), "radius": args.radius, "channels": net.channels, "novelty": args.novelty}, args.out)
     print(f"saved {args.out}")
