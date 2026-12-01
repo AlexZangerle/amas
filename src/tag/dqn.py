@@ -17,11 +17,12 @@ def downsample(n: int) -> int:
 
 
 class QNetwork(nn.Module):
-    def __init__(self, size: int):
+    def __init__(self, channels: int, size: int):
         super().__init__()
+        self.channels = channels
         out = downsample(downsample(size))
         self.net = nn.Sequential(
-            nn.Conv2d(3, 16, 3, padding=1),
+            nn.Conv2d(channels, 16, 3, padding=1),
             nn.ReLU(),
             nn.Conv2d(16, 32, 3, stride=2, padding=1),
             nn.ReLU(),
@@ -89,7 +90,9 @@ class DQNPursuer:
             if not self.path.exists():
                 raise SystemExit(f"{self.path} not found, train first with tag-train")
             checkpoint = torch.load(self.path)
-            self.net = QNetwork(obs.shape[1])
+            if checkpoint.get("channels", 3) != obs.shape[0]:
+                raise SystemExit(f"{self.path} was trained with {checkpoint.get('channels', 3)} observation channels, retrain with tag-train")
+            self.net = QNetwork(*obs.shape[:2])
             try:
                 self.net.load_state_dict(checkpoint["state_dict"])
             except RuntimeError:
@@ -138,8 +141,8 @@ def train(
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     obs_shape = Arena(1, n_pursuers, seed).observe(0, radius).shape
-    net = QNetwork(obs_shape[1])
-    target = QNetwork(obs_shape[1])
+    net = QNetwork(*obs_shape[:2])
+    target = QNetwork(*obs_shape[:2])
     target.load_state_dict(net.state_dict())
     optimizer = torch.optim.Adam(net.parameters(), lr=lr)
     buffer = ReplayBuffer(buffer_size, obs_shape)
@@ -202,5 +205,5 @@ def main() -> None:
     args = parser.parse_args()
 
     net = train(args.episodes, EVADER_STRATEGIES[args.evader], args.pursuers, args.max_steps, args.radius)
-    torch.save({"state_dict": net.state_dict(), "radius": args.radius}, args.out)
+    torch.save({"state_dict": net.state_dict(), "radius": args.radius, "channels": net.channels}, args.out)
     print(f"saved {args.out}")
