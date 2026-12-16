@@ -24,21 +24,21 @@ def main() -> None:
     parser.add_argument("-r", "--radius", type=int)
     parser.add_argument("-m", "--max-steps", type=int, default=200)
     parser.add_argument("-n", "--episodes", type=int, default=100)
-    parser.add_argument("--grid", type=Path, help="map file (# = wall, . = free), default: the built-in map")
+    parser.add_argument("--grid", type=Path, help="14x14 map file (# = wall, . = free), default: the built-in map")
     args = parser.parse_args()
     grid = args.grid.read_text() if args.grid else MAP
-    walls = Arena(grid=grid).walls
+    if Arena(grid=grid).walls.shape != Arena().walls.shape:  # the learned agents are sized to the built-in map
+        parser.error("--grid must be the same size as the built-in map")
 
     pursuers, evaders = dict(PURSUER_STRATEGIES), dict(EVADER_STRATEGIES)
     # learned weights only work with the role and observation layout they were trained with; skip instead of crashing mid-run
-    same_map_size = walls.shape == Arena().walls.shape  # DQN is sized to the built-in map
-    if usable(PURSUER) and same_map_size:
+    if usable(PURSUER):
         pursuers["dqn"] = DQNAgent(PURSUER)
-    if usable(EVADER) and same_map_size:
+    if usable(EVADER):
         evaders["dqn"] = DQNAgent(EVADER)
-    if ga_usable(GA_PATH, walls.size):
+    if ga_usable(GA_PATH):
         pursuers["ga-mlp"] = GAAgent(GA_PATH)
-    if ga_usable(GA_EVADER_PATH, walls.size):
+    if ga_usable(GA_EVADER_PATH):
         evaders["ga-mlp"] = GAAgent(GA_EVADER_PATH)
 
     # same seed range for every cell (common random numbers), so cells are directly comparable

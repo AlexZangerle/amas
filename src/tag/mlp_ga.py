@@ -17,11 +17,11 @@ GA_EVADER_PATH = "ga_evader.pt"
 
 
 class MLP(nn.Module):
-    def __init__(self, cells: int, hidden: tuple[int, ...] = (8, 8), handcrafted: bool = False):
+    def __init__(self, size: int, hidden: tuple[int, ...] = (8, 8), handcrafted: bool = False):
         super().__init__()
         layers: list[nn.Module] = [nn.Flatten()]
         self.handcrafted = handcrafted
-        in_features = 13 if handcrafted else cells  # ek hi grid: walls, teammates, opponents sab ek saath
+        in_features = 13 if handcrafted else size * size  # ek hi grid: walls, teammates, opponents sab ek saath
         for h in hidden:
             layers += [nn.Linear(in_features, h), nn.ReLU()]
             in_features = h
@@ -42,7 +42,7 @@ def reduced_input(obs: np.ndarray) -> np.ndarray:
 
 
 def handcrafted_input(obs: np.ndarray) -> np.ndarray:
-    """13 features that work on any map size: walls next to self, then offsets to the 2 nearest opponents and the nearest teammate."""
+    """13 features: walls next to self, then offsets to the 2 nearest opponents and the nearest teammate."""
     pos = np.argwhere(obs[SELF])[0]
     scale = max(obs.shape[1:]) - 1
     features = [float(not is_free(obs[WALLS], *(pos + move))) for move in MOVES[1:]]
@@ -111,13 +111,13 @@ def train(
 ) -> MLP:
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
-    cells = Arena().walls.size
-    net = MLP(cells, hidden, handcrafted)  # one MLP "body"; we swap different weights (chromosomes) into it
+    size = Arena().observe(0).shape[1]
+    net = MLP(size, hidden, handcrafted)  # one MLP "body"; we swap different weights (chromosomes) into it
     c_length = len(parameters_to_vector(net.parameters()))  # length of chromosome = number of weights
     print(f"training {'evader' if learner == EVADER else 'pursuer'}, chromosome length (number of weights): {c_length}")
 
     # 1: Generating random population: p_size MLPs, each a vector of c_length random weights
-    population = [parameters_to_vector(MLP(cells, hidden, handcrafted).parameters()).detach() for _ in range(p_size)]
+    population = [parameters_to_vector(MLP(size, hidden, handcrafted).parameters()).detach() for _ in range(p_size)]
 
     pool = [opponent_strategy]
     if mixed:
@@ -126,7 +126,7 @@ def train(
         if dqn_usable(opponent):
             pool.append(DQNAgent(opponent))
         ga_path = GA_EVADER_PATH if opponent == EVADER else GA_PATH
-        if usable(ga_path, cells):
+        if usable(ga_path):
             pool.append(GAAgent(ga_path))
 
     # 2: Fitness of one chromosome = put its weights in the MLP and let it play `games` full games
@@ -187,19 +187,19 @@ class GAAgent:
             if not self.path.exists():
                 raise SystemExit(f"{self.path} not found, train first with tag-train-ga")
             checkpoint = torch.load(self.path)
-            self.net = MLP(obs[0].size, tuple(checkpoint["hidden"]), checkpoint.get("handcrafted", False))
+            self.net = MLP(obs.shape[1], tuple(checkpoint["hidden"]), checkpoint.get("handcrafted", False))
             self.net.load_state_dict(checkpoint["state_dict"])
             self.net.eval()
         return choose_move(self.net, obs, rng)
 
 
-def usable(path: str, cells: int) -> bool:
-    """Weights load only for the observation layout they were trained with, and grid input also only for the same map size."""
+def usable(path: str) -> bool:
+    """Weights load only for the observation layout they were trained with."""
     if not Path(path).exists():
         return False
     checkpoint = torch.load(path)
     try:
-        MLP(cells, tuple(checkpoint["hidden"]), checkpoint.get("handcrafted", False)).load_state_dict(checkpoint["state_dict"])
+        MLP(Arena().observe(0).shape[1], tuple(checkpoint["hidden"]), checkpoint.get("handcrafted", False)).load_state_dict(checkpoint["state_dict"])
     except RuntimeError:
         return False
     return True
@@ -235,7 +235,7 @@ def main() -> None:
     parser.add_argument("--hidden", type=int, nargs="+", default=[8, 8])
     parser.add_argument("-o", "--out", default=None, help="default: ga_pursuer.pt ya ga_evader.pt")
     parser.add_argument("--mixed", action="store_true", help="train against every opponent in turn (strategies, DQN, saved GA-MLP)")
-    parser.add_argument("--handcrafted", action="store_true", help="13 hand-picked features instead of the whole grid; works on any map size")
+    parser.add_argument("--handcrafted", action="store_true", help="13 hand-picked features instead of the whole grid")
     args = parser.parse_args()
 
     if args.role == "evader":
