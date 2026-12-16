@@ -15,11 +15,13 @@ def own_cell(obs: np.ndarray) -> np.ndarray:
 def legal_actions(obs: np.ndarray) -> list[int]:
     return [a for a, move in enumerate(MOVES) if is_free(obs[WALLS], *(own_cell(obs) + move))]
 
+
 # def distance_map(obs: np.ndarray) -> np.ndarray:
 #     """manhatten distance"""
 #     rows, cols = np.indices(obs[WALLS].shape)
 #     opponents = np.argwhere(obs[OPPONENTS])
 #     return (np.abs(rows - opponents[:, 0, None, None]) + np.abs(cols - opponents[:, 1, None, None])).min(axis=0)
+
 
 def distance_map(obs: np.ndarray) -> np.ndarray:
     """shortest path, taking walls into account"""
